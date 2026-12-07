@@ -64,7 +64,7 @@ dsh plugin --profile desktop add D:\path\to\dsh-connect-baiducomate
 dsh plugin --profile desktop add github:FreshFeel1ng/dsh-connect-baiducomate
 
 # 或从 Release 里下载的离线包安装（见下一节）
-dsh plugin --profile desktop add D:\tools\dsh-connect-baiducomate-1.3.2.tgz
+dsh plugin --profile desktop add D:\tools\dsh-connect-baiducomate-1.3.3.tgz
 ```
 
 安装后 `dsh.profile.bundles` 会多出 `dsh-connect-baiducomate`，它的 `cordis.patch.yml` 插入一行 `comate` 插件。
@@ -82,11 +82,11 @@ dsh plugin --profile desktop add D:\tools\dsh-connect-baiducomate-1.3.2.tgz
 Release 说明里给了 SHA256。对一下，确认拿到的包就是仓库里那份代码：
 
 ```powershell
-(Get-FileHash .\dsh-connect-baiducomate-1.3.2.tgz -Algorithm SHA256).Hash
+(Get-FileHash .\dsh-connect-baiducomate-1.3.3.tgz -Algorithm SHA256).Hash
 ```
 
 ```bash
-shasum -a 256 dsh-connect-baiducomate-1.3.2.tgz
+shasum -a 256 dsh-connect-baiducomate-1.3.3.tgz
 ```
 
 > 这个包是**字节可复现**的：同一个提交在任意机器上 `npm pack` 出同样的 SHA256，所以哈希对得上就等于代码对得上。
@@ -94,7 +94,7 @@ shasum -a 256 dsh-connect-baiducomate-1.3.2.tgz
 **3. 安装**
 
 ```bash
-dsh plugin --profile desktop add D:\tools\dsh-connect-baiducomate-1.3.2.tgz
+dsh plugin --profile desktop add D:\tools\dsh-connect-baiducomate-1.3.3.tgz
 ```
 
 **4. 别删这个 tgz，也别放在临时目录**
@@ -102,13 +102,13 @@ dsh plugin --profile desktop add D:\tools\dsh-connect-baiducomate-1.3.2.tgz
 `pnpm` 把它记成 `file:` 绝对路径：
 
 ```json
-"dsh-connect-baiducomate": "file:D:/tools/dsh-connect-baiducomate-1.3.2.tgz"
+"dsh-connect-baiducomate": "file:D:/tools/dsh-connect-baiducomate-1.3.3.tgz"
 ```
 
 装完之后代码已经解包进 `node_modules`，**删掉 tgz 也照样能用**；但之后再动这个 profile 的插件就会失败：
 
 ```
-pnpm: ENOENT: no such file or directory, open '...\dsh-connect-baiducomate-1.3.2.tgz'
+pnpm: ENOENT: no such file or directory, open '...\dsh-connect-baiducomate-1.3.3.tgz'
 ```
 
 所以放在一个不会被清理的位置（`D:\tools\`、`~\plugins\`），不要用 `%TEMP%`。真的删了也不慌，一条命令就能解套：
@@ -755,6 +755,8 @@ Comate 偶尔返回空轮次。重新发送，或新建 dsh 会话。
 ### 工具调用报“未知工具”
 
 Comate 调用了 dsh 没有的工具。模型会根据错误自行调整；也可以在 `toolMap` / `argumentAliases` 中补充映射。插件不会再把它悄悄改写成别的工具（旧行为会让 Comate 的 `SendSlack` 落到 `glob` 上），所以这条错误现在会如实出现。
+
+其中 `TaskCreate` / `TaskUpdate` / `TaskGet` / `TaskList` / `StopTask` 是个特例：它们是 **Comate 自己的任务清单**，dsh 侧没有对应工具（dsh 的计划工具是 `todo_write`，未安装时连它也没有），所以不存在能落地的映射——改写成别的工具只会用错参数跑错东西。以前的表现是模型每推进一步就试一次建任务，每步白丢一次调用；现在插件在请求里直接注明这几个工具不可用，万一还是调了，失败结果上也会补一句不要再调。真要让它们可用，给 profile 装上 `@deepseek-ai/dsh-tool-todo`（提供 `todo_write`），此时 `TodoWrite` 会自动从这份不可用名单里消失。
 
 ### Comate 升级后接口 404
 

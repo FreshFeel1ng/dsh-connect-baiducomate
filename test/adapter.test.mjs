@@ -309,3 +309,44 @@ test('buildExecuteBody consumes the converted round unchanged', () => {
   assert.equal(body.modelKey, 'auto');
   assert.equal(asToolCalls(null).length, 0);
 });
+
+// The model reaches for Comate's task tools on every step of a long task, and
+// dsh answers `unknown tool` each time. Both messages below exist so that costs
+// one call, not one call per step.
+test('the reminder forbids the task tools before the first call', async () => {
+  const { config } = resolvePluginConfig({ apiHost: 'http://host:9359', license: 'lic' }, {});
+  const client = fakeClient({ content: 'ok' });
+  const { createComateAdapter } = await import('../lib/adapter.mjs');
+  const adapter = createComateAdapter(deps(client, config));
+  const messages = [{ id: 'u1', role: 'user', source: { kind: 'user' }, content: text('do the work') }];
+  const tools = [{ name: 'read', description: 'Read a file', parameters: { type: 'object', properties: {} } }];
+
+  await collect(adapter.stream({ provider: 'comate', model: 'auto', messages, tools }));
+
+  assert.match(client.calls[0].systemReminder, /Do not call TaskCreate, TaskUpdate, TaskGet, TaskList, StopTask, TodoWrite/);
+});
+
+test('a failed task-tool result carries the reason and the instruction', async () => {
+  const { config } = resolvePluginConfig({ apiHost: 'http://host:9359', license: 'lic' }, {});
+  const client = fakeClient({ content: 'carrying on' });
+  const fake = { ...fakeSessions, get: () => ({ ...session(), started: true, toolNames: new Map([['c7', 'task_create']]) }) };
+  const { createComateAdapter } = await import('../lib/adapter.mjs');
+  const adapter = createComateAdapter({ ...deps(client, config), sessions: fake });
+  const messages = [
+    { id: 'u1', role: 'user', source: { kind: 'user' }, content: text('do the work') },
+    {
+      id: 'a1',
+      role: 'assistant',
+      source: { kind: 'model', provider: 'comate', model: 'auto' },
+      content: [{ type: 'tool-call', id: 'c7', name: 'task_create', arguments: '{"subject":"Tests"}' }],
+    },
+    { id: 't1', role: 'tool', toolCallId: 'c7', source: { kind: 'tool' }, content: text('Error: unknown tool "task_create"') },
+  ];
+  const tools = [{ name: 'read', description: 'Read a file', parameters: { type: 'object', properties: {} } }];
+
+  await collect(adapter.stream({ provider: 'comate', model: 'auto', messages, tools }));
+
+  const [result] = client.calls[0].toolUseResults;
+  assert.equal(result.success, false);
+  assert.match(result.message, /\[Hint: this route has no task list/);
+});

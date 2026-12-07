@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import toolsModule from '../src/tools.js';
 
 const { sanitizeInput, buildToolCalls, toolCatalogContext, toDshToolName, DEFAULT_TOOL_MAP } = toolsModule;
+const { isClientOnlyTool, unavailableClientTools, unavailableClientToolsNotice } = toolsModule;
 
 const ASK_SCHEMA = {
   type: 'object',
@@ -184,5 +185,38 @@ test('one oversized schema degrades to a placeholder instead of a broken documen
   const line = text.split('\n').find((entry) => entry.trim().startsWith('input:'));
   const parsed = JSON.parse(line.slice(line.indexOf(':') + 1).trim());
   assert.equal(parsed.type, 'object');
+});
+
+// Comate declares its own task list; dsh has no counterpart, so each call comes
+// back as `unknown tool` and a long task reaches for one per step.
+test('reports the task tools this route cannot deliver', () => {
+  const available = new Set(['read', 'write', 'edit', 'glob', 'grep', 'pwsh']);
+  const missing = unavailableClientTools(available, DEFAULT_TOOL_MAP);
+
+  assert.deepEqual(missing, ['TaskCreate', 'TaskUpdate', 'TaskGet', 'TaskList', 'StopTask', 'TodoWrite']);
+  const notice = unavailableClientToolsNotice(available, DEFAULT_TOOL_MAP);
+  assert.match(notice, /Do not call TaskCreate, TaskUpdate, TaskGet, TaskList, StopTask, TodoWrite/);
+  assert.match(notice, /no task list/);
+});
+
+test('a mounted todo_write keeps TodoWrite callable and drops it from the notice', () => {
+  const available = new Set(['read', 'glob', 'todo_write']);
+  const notice = unavailableClientToolsNotice(available, DEFAULT_TOOL_MAP);
+
+  assert.equal(notice.includes('TodoWrite'), false);
+  assert.equal(notice.includes('TaskCreate'), true);
+});
+
+test('says nothing when the route can deliver every one of them', () => {
+  const available = new Set(['TaskCreate', 'TaskUpdate', 'TaskGet', 'TaskList', 'StopTask', 'TodoWrite']);
+  assert.equal(unavailableClientToolsNotice(available, DEFAULT_TOOL_MAP), '');
+});
+
+test('recognises a client-only tool under either spelling', () => {
+  assert.equal(isClientOnlyTool('TaskCreate'), true);
+  assert.equal(isClientOnlyTool('task_create'), true);
+  assert.equal(isClientOnlyTool('stop_task'), true);
+  assert.equal(isClientOnlyTool('read'), false);
+  assert.equal(isClientOnlyTool('task_creation'), false);
 });
 

@@ -68,6 +68,61 @@ const DEFAULT_ARGUMENT_ALIASES = {
   web_fetch: { uri: 'url' },
 };
 
+/**
+ * Comate's own agent declares a task list (`TaskCreate`, `TaskList`, …) that
+ * dsh has no counterpart for: dsh's plan tool is `todo_write`, and every one of
+ * these arrives as `unknown tool` instead. They cannot be mapped onto another
+ * dsh tool — the arguments are a task list's, not a file edit's — so the model
+ * is told instead. Without the notice it reaches for one on every step of a
+ * long task and burns a call each time.
+ */
+const CLIENT_ONLY_TOOLS = new Set(['TaskCreate', 'TaskUpdate', 'TaskGet', 'TaskList', 'StopTask', 'TodoWrite']);
+
+/** `TaskCreate` → `task_create`; dsh and Comate both spell it this way. */
+function snakeName(name) {
+  return String(name || '')
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .toLowerCase();
+}
+
+const CLIENT_ONLY_SNAKE = new Set([...CLIENT_ONLY_TOOLS].map((name) => snakeName(name)));
+
+/** True for a name either side spells as one of the client-only tools. */
+function isClientOnlyTool(name) {
+  return CLIENT_ONLY_SNAKE.has(snakeName(name));
+}
+
+/**
+ * The client-only tools this request cannot deliver, in the order the model
+ * knows them. An explicit mapping that does land (`TodoWrite` → `todo_write`)
+ * means that name stays callable.
+ */
+function unavailableClientTools(available, toolMap) {
+  const missing = [];
+  for (const name of CLIENT_ONLY_TOOLS) {
+    if (available.has(name)) continue;
+    const mapped = (toolMap || {})[name];
+    if (mapped && available.has(mapped)) continue;
+    missing.push(name);
+  }
+  return missing;
+}
+
+/**
+ * The sentence that keeps those calls from being attempted. Empty when the
+ * route can deliver all of them.
+ */
+function unavailableClientToolsNotice(available, toolMap) {
+  const missing = unavailableClientTools(available, toolMap);
+  if (missing.length === 0) return '';
+  return `Do not call ${missing.join(', ')}: this route has no task list, and each call only returns "unknown tool". Track the plan in your reply text instead.`;
+}
+
+/** Appended to a failed call's result, so a retry is not the next thing tried. */
+function clientOnlyToolHint() {
+  return '[Hint: this route has no task list. Do not call TaskCreate, TaskUpdate, TaskGet, TaskList, StopTask or TodoWrite again; track the plan in your reply text.]';
+}
+
 function availableToolNames(tools) {
   const names = new Set();
   for (const tool of tools || []) {
@@ -91,9 +146,7 @@ function toolSchemas(tools) {
 function toDshToolName(serverName, available, toolMap) {
   if (available.has(serverName)) return serverName;
   const mapped = toolMap[serverName];
-  const snake = String(serverName || 'tool')
-    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
-    .toLowerCase();
+  const snake = snakeName(serverName || 'tool');
   const candidates = [mapped, snake];
   if (serverName === 'Bash' || serverName === 'RunCommand' || serverName === 'Shell') {
     candidates.unshift('pwsh');
@@ -374,9 +427,14 @@ function buildToolCalls(state, config) {
 module.exports = {
   DEFAULT_TOOL_MAP,
   DEFAULT_ARGUMENT_ALIASES,
+  CLIENT_ONLY_TOOLS,
   availableToolNames,
   toolSchemas,
   toDshToolName,
+  isClientOnlyTool,
+  unavailableClientTools,
+  unavailableClientToolsNotice,
+  clientOnlyToolHint,
   sanitizeInput,
   toolCatalogContext,
   isImagePath,

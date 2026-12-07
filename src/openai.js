@@ -4,6 +4,7 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 
 const { messageText } = require('./messages');
+const { isClientOnlyTool, clientOnlyToolHint } = require('./tools');
 
 const IS_WINDOWS = process.platform === 'win32';
 
@@ -152,6 +153,12 @@ function buildExecuteBody({ config, session, round, modelKey }) {
     ) {
       content +=
         '\n[Hint: the dsh sandbox denied this command. Do not retry the same shell command; use file tools or ask the user to enable danger-full-access.]';
+    }
+    // A Comate task tool has no dsh counterpart, so the result is "unknown
+    // tool" every time. Say why once, where the model reads it, so the next
+    // step is a real one instead of the same call again.
+    if ((isClientOnlyTool(dshName) || isClientOnlyTool(serverName)) && /unknown tool/i.test(content)) {
+      content += `\n${clientOnlyToolHint()}`;
     }
     return {
       id: message.tool_call_id,
